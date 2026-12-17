@@ -15,7 +15,8 @@ const LONGITUDE = 76.6283;
 let ambientCache = {
   tempC: null,
   humidity: null,
-  fetchedAt: 0
+  fetchedAt: 0,
+  lastAttemptAt: 0
 };
 
 function createEmptyReading() {
@@ -36,30 +37,39 @@ const history = []; // Keeps up to 60 recent samples
 
 async function getAmbientValues() {
   const now = Date.now();
+  const CACHE_MS = 15 * 60 * 1000; // Refresh every 15 minutes
+  const RETRY_MS = 5 * 60 * 1000;  // Wait 5 minutes before retrying after an error
+
   if (
     ambientCache.tempC !== null &&
     ambientCache.humidity !== null &&
-    now - ambientCache.fetchedAt < 60000
+    now - ambientCache.fetchedAt < CACHE_MS
   ) {
     return ambientCache;
   }
 
-  try {
-    const url =
-      `https://api.open-meteo.com/v1/forecast` +
-      `?latitude=${LATITUDE}` +
-      `&longitude=${LONGITUDE}` +
-      `&current=temperature_2m,relative_humidity_2m`;
+  if (now - ambientCache.lastAttemptAt < RETRY_MS) {
+    return ambientCache;
+  }
 
-    const response = await fetch(url);
+  ambientCache.lastAttemptAt = now;
+
+  try {
+    const url = `https://wttr.in/${LATITUDE},${LONGITUDE}?format=j1`;
+
+    const response = await fetch(url, {
+      headers: { "User-Agent": "curl/7.68.0" }
+    });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
 
-    if (data && data.current) {
+    const current = data && data.current_condition && data.current_condition[0];
+    if (current) {
       ambientCache = {
-        tempC: Number(data.current.temperature_2m),
-        humidity: Number(data.current.relative_humidity_2m),
-        fetchedAt: now
+        tempC: Number(current.temp_C),
+        humidity: Number(current.humidity),
+        fetchedAt: now,
+        lastAttemptAt: now
       };
     }
   } catch (err) {
@@ -119,7 +129,7 @@ app.post("/api/readings", async (req, res) => {
 app.post("/api/reset", (req, res) => {
   latestReading = createEmptyReading();
   history.length = 0;
-  ambientCache = { tempC: null, humidity: null, fetchedAt: 0 };
+  ambientCache = { tempC: null, humidity: null, fetchedAt: 0, lastAttemptAt: 0 };
   res.json({ ok: true });
 });
 
